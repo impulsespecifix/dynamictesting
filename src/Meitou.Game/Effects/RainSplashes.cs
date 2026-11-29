@@ -27,6 +27,85 @@ sealed class RainSplashes(GameHost host)
     const string WaterSystem = "meitou_rain_water_splash";
 
     /// <summary>
+    /// The particle system a drop of acid rain plays, on the ground and the water alike: Meitou's <see cref="AcidScript"/>.
+    /// </summary>
+    const string AcidSystem = "meitou_acid_rain_sizzle";
+
+    /// <summary>
+    /// Meitou's sizzle of a drop of acid rain, from the game's own materials: a curl of smoke (<c>Acid-burn01</c>, the game's acid burn) rising
+    /// at 5 units a second and widening as it fades in and out over 0.7 s, and a faint small puff (<c>kenshi_smoke2_add</c>, at 0.6 at most: a dense blob at full, too faint at 0.4) rising at 3 for 0.5 s.
+    /// Sizes at a foot splash's scale, as the splashes'.
+    /// </summary>
+    const string AcidScript = """
+        system meitou_acid_rain_sizzle
+        {
+            technique wisp
+            {
+                visual_particle_quota 1
+                material Acid-burn01
+                default_particle_width 6
+                default_particle_height 6
+                default_particle_depth 6
+                renderer Billboard
+                {
+                    billboard_origin bottom_center
+                    billboard_rotation_type vertex
+                }
+                emitter Point wisp
+                {
+                    emission_rate 1
+                    time_to_live 0.7
+                    velocity 5
+                    direction 0 1 0
+                    duration 0.1
+                    force_emission true
+                }
+                affector Scale wispgrow
+                {
+                    xyz_scale 6
+                }
+                affector Colour wispfade
+                {
+                    time_colour 0 0 0 0 0
+                    time_colour 0.25 1 1 1 1
+                    time_colour 1 0 0 0 0
+                }
+            }
+            technique puff
+            {
+                visual_particle_quota 1
+                material kenshi_smoke2_add
+                default_particle_width 4
+                default_particle_height 4
+                default_particle_depth 4
+                renderer Billboard
+                {
+                    billboard_rotation_type vertex
+                }
+                emitter Point puff
+                {
+                    emission_rate 1
+                    time_to_live 0.5
+                    velocity 3
+                    direction 0 1 0
+                    duration 0.1
+                    force_emission true
+                }
+                affector Scale puffgrow
+                {
+                    xyz_scale 8
+                }
+                affector Colour pufffade
+                {
+                    time_colour 0 0.3 0.3 0.3 0.3
+                    time_colour 0.2 0.6 0.6 0.6 0.6
+                    time_colour 1 0 0 0 0
+                }
+            }
+        }
+        """;
+
+    /// <summary>
     /// Meitou's splash of a drop on open water, from the game's own materials: a flat ring of foam (<c>Wade-base</c>, the wading foam) lying on the
     /// water and widening as it fades over 0.6 s, a thin jet thrown up from the middle (<c>Kenshi-rainsplash_Basepart</c>, the game's unused
     /// rain-splash column) for 0.25 s, and a small crown (<c>Footsplash[A]</c>) for 0.2 s. Sizes at a foot splash's scale, as the ground's.
@@ -170,6 +249,11 @@ sealed class RainSplashes(GameHost host)
     static readonly Vector3 Grey = new(0.5225f, 0.5415f, 0.57f);
 
     /// <summary>
+    /// The colour the acid rain's sizzles take: a grey turning faintly yellow-green, about as bright as the splashes' grey.
+    /// </summary>
+    static readonly Vector3 AcidTint = new(0.55f, 0.6f, 0.45f);
+
+    /// <summary>
     /// The most splashes started in one frame (a stall does not throw a crowd at once).
     /// </summary>
     const int MaxPerFrame = 160;
@@ -239,7 +323,8 @@ sealed class RainSplashes(GameHost host)
             return;
         }
 
-        if (!_prepared || particles.Library.FindSystem(WaterSystem) is null) Prepare(particles);
+        if (!_prepared || particles.Library.FindSystem(WaterSystem) is null || particles.Library.FindSystem(AcidSystem) is null)
+            Prepare(particles);
         if (host.ActiveObjects is { } objects) _cover.Update(host.Camera.Eye, objects);
         particles.RainCovered ??= _cover.Covered;
 
@@ -247,17 +332,19 @@ sealed class RainSplashes(GameHost host)
         int count = Math.Min((int)_owed, MaxPerFrame);
         _owed -= (int)_owed;
         var fan = Fan.Of(host.Camera.Eye, target, distance);
-        for (int i = 0; i < count; i++) Splash(particles, fan);
+        bool acid = host.ActiveWeather?.State.Weather.AffectType == WeatherAffecting.Acid;
+        for (int i = 0; i < count; i++) Splash(particles, fan, acid);
     }
 
     /// <summary>
-    /// Adds <see cref="WaterScript"/> to the particle library (once a renderer) and makes both splash systems' burst groups (never played), so
-    /// their textures start decoding.
+    /// Adds <see cref="WaterScript"/> and <see cref="AcidScript"/> to the particle library (once a renderer) and makes the splash systems' burst
+    /// groups (never played), so their textures start decoding.
     /// </summary>
     void Prepare(ParticleRenderer particles)
     {
         if (particles.Library.FindSystem(WaterSystem) is null) particles.Library.AddScript(WaterScript, "meitou_rain_water_splash.pu");
-        particles.PrepareBursts(System, WaterSystem);
+        if (particles.Library.FindSystem(AcidSystem) is null) particles.Library.AddScript(AcidScript, "meitou_acid_rain_sizzle.pu");
+        particles.PrepareBursts(System, WaterSystem, AcidSystem);
         _prepared = true;
     }
 
@@ -313,9 +400,9 @@ sealed class RainSplashes(GameHost host)
     /// <summary>
     /// One drop at a random place in the fan (its distance uniform, so they are thicker near the camera and about as thick on screen far off), on
     /// the highest surface there (<see cref="Surface"/>), grown with its distance from the eye; none inside a building (on a floor under its
-    /// roof) or where the terrain is not loaded.
+    /// roof) or where the terrain is not loaded; in <paramref name="acid"/> rain a sizzle of smoke (<see cref="AcidSystem"/>) instead.
     /// </summary>
-    void Splash(ParticleRenderer particles, Fan fan)
+    void Splash(ParticleRenderer particles, Fan fan, bool acid)
     {
         float angle = fan.Heading + ((Random.Shared.NextSingle() * 2 - 1) * HalfFan * MathF.PI / 180);
         float reach = fan.Range * Random.Shared.NextSingle();
@@ -327,6 +414,7 @@ sealed class RainSplashes(GameHost host)
 
         float growth = MathF.Pow(Math.Max(1, Vector3.Distance(fan.Eye, at) / GrowthFrom), GrowthPower);
         float size = (water ? WaterSize : GroundSize) * growth;
-        _sprites.Add(particles.Library, water ? WaterSystem : System, at, size, Grey);
+        if (acid) _sprites.Add(particles.Library, AcidSystem, at, size, AcidTint);
+        else _sprites.Add(particles.Library, water ? WaterSystem : System, at, size, Grey);
     }
 }

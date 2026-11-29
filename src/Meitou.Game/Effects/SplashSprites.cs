@@ -7,8 +7,8 @@ namespace Meitou.Game.Effects;
 /// The raindrop splashes as sprites animated here and drawn in one batch per technique (<see cref="Rendering.Particles.ParticleRenderer.Sprites"/>),
 /// not as a particle unit each: a unit per splash cost a draw per technique each, which at thousands of splashes a second took the frame from 94
 /// to 24 fps (**Observed**, a Heavy_Rain test run). Each splash plays one particle of every technique of its system as the simulation would: the
-/// technique's default size times the splash's, growing by its <c>Scale</c> affector's rate over its life, coloured by its <c>Colour</c>
-/// affector, for its emitter's time to live.
+/// technique's default size times the splash's, moving at its emitter's velocity (times the splash's size), growing by its <c>Scale</c>
+/// affector's rate over its life, coloured by its <c>Colour</c> affector, for its emitter's time to live.
 /// </summary>
 sealed class SplashSprites
 {
@@ -18,10 +18,12 @@ sealed class SplashSprites
     const int GrowthSamples = 32;
 
     /// <summary>
-    /// One technique of a splash system: its definition, its life (seconds), its default size, its growth by life fraction (the scale affector's
-    /// rate integrated over the life, units at size 1, <see cref="GrowthSamples"/> + 1 samples) and its colour ramp (empty: white).
+    /// One technique of a splash system: its definition, its life (seconds), its default size, its velocity (units per second at size 1), its
+    /// growth by life fraction (the scale affector's rate integrated over the life, units at size 1, <see cref="GrowthSamples"/> + 1 samples) and
+    /// its colour ramp (empty: white).
     /// </summary>
-    sealed record Layer(PuTechniqueDef Technique, float Life, Vector3 Size, float[] Grown, IReadOnlyList<(float Time, Vector4 Colour)> Colours);
+    sealed record Layer(PuTechniqueDef Technique, float Life, Vector3 Size, Vector3 Velocity, float[] Grown,
+        IReadOnlyList<(float Time, Vector4 Colour)> Colours);
 
     /// <summary>
     /// A live splash: its kind (index into <see cref="_kinds"/>), its place, its age (seconds), its size factor and its grey.
@@ -90,7 +92,7 @@ sealed class SplashSprites
         var size = (layer.Size + new Vector3(grown)) * s.Size;
         return new ParticleInstance
         {
-            Position = s.At,
+            Position = s.At + (layer.Velocity * (s.Age * s.Size)),
             Width = size.X,
             Height = size.Y,
             Depth = size.Z,
@@ -114,14 +116,18 @@ sealed class SplashSprites
     }
 
     /// <summary>
-    /// A technique's layer: its first emitter's time to live, its default size, its scale affector's growth and its colour affector's ramp.
+    /// A technique's layer: its first emitter's time to live and velocity, its default size, its scale affector's growth and its colour
+    /// affector's ramp.
     /// </summary>
     static Layer LayerOf(PuTechniqueDef t)
     {
-        float life = Math.Max(t.Emitters[0].Life.Evaluate(0), 1e-3f);
+        var emitter = t.Emitters[0];
+        float life = Math.Max(emitter.Life.Evaluate(0), 1e-3f);
+        var direction = emitter.Direction.LengthSquared() > 1e-12f ? Vector3.Normalize(emitter.Direction) : Vector3.UnitY;
+        var velocity = direction * emitter.Velocity.Evaluate(0);
         var scale = t.Affectors.FirstOrDefault(a => a.Type == PuAffectorType.Scale && a.ScaleXyz is not null)?.ScaleXyz;
         var colours = t.Affectors.FirstOrDefault(a => a.Type == PuAffectorType.Colour && a.TimeColours.Count > 0)?.TimeColours ?? [];
-        return new Layer(t, life, new Vector3(t.DefaultWidth, t.DefaultHeight, t.DefaultDepth), Growth(scale, life), colours);
+        return new Layer(t, life, new Vector3(t.DefaultWidth, t.DefaultHeight, t.DefaultDepth), velocity, Growth(scale, life), colours);
     }
 
     /// <summary>

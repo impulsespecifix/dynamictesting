@@ -521,8 +521,9 @@ public sealed unsafe class ParticleRenderer : IDisposable
     /// <summary>
     /// Sprites an effect animates itself instead of simulating a unit each (Meitou's raindrop splashes, <see cref="Effects.RainSplashes"/>), which
     /// the host fills every frame: each a technique of a loaded system (its material and billboard) and a particle in world space, those of one
-    /// technique next to each other; drawn after the effects, one draw per run of a technique. A burst unit per splash cost a draw per technique
-    /// each (thousands of draws a second in a storm).
+    /// technique next to each other; drawn after the effects, one draw per run of a technique, unlit whatever the material says (a smoke
+    /// material's ambient left the acid rain's puffs unseen at night). A burst unit per splash cost a draw per technique each (thousands of draws
+    /// a second in a storm).
     /// </summary>
     internal List<(PuTechniqueDef Technique, ParticleInstance Particle)> Sprites { get; } = [];
 
@@ -1275,9 +1276,10 @@ public sealed unsafe class ParticleRenderer : IDisposable
     /// </summary>
     void AddSpriteRun(IGpuFrame frame, Vector3 eye, Vector3 forward, float nearPlane, PuTechniqueDef technique, int start, int end)
     {
-        var material = Library.FindMaterial(technique.Material);
-        if (material is null || TextureFor(material) is not { } texture) return;
+        var found = Library.FindMaterial(technique.Material);
+        if (found is null || TextureFor(found) is not { } texture) return;
 
+        var material = found.Ambient ? found with { Ambient = false } : found;
         int n = end - start;
         if (_scratch.Length < n) _scratch = new ParticleInstance[Math.Max(n, _scratch.Length * 2)];
         for (int i = 0; i < n; i++)
